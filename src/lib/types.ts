@@ -78,6 +78,7 @@ export interface DeviceNode {
   y: number;
   notes?: string;
   origen: DataOrigin;
+  cdn?: CdnDetection;
 }
 
 export interface TopologyLink {
@@ -124,6 +125,22 @@ export interface ClientNetworkContext {
   userAgent?: string;
 }
 
+export interface CdnEvidence {
+  source: "header" | "cname" | "asn";
+  signal: string;
+  detail: string;
+}
+
+export interface CdnDetection {
+  detected: boolean;
+  provider: string | null;
+  label: string;
+  badge: string | null;
+  confidence: "alta" | "media" | "baja" | "ninguna";
+  pop?: string;
+  evidence: CdnEvidence[];
+}
+
 export interface ProbeResult {
   target: string;
   resolvedIp?: string;
@@ -141,6 +158,9 @@ export interface ProbeResult {
   detail: string;
   blockedReason?: string;
   icmpAvailable?: boolean;
+  cdn?: CdnDetection;
+  asn?: string;
+  org?: string;
 }
 
 export interface AgentHost {
@@ -152,6 +172,7 @@ export interface AgentHost {
   puertos?: number[];
   metodo?: string;
   ttl?: number;
+  cdn?: CdnDetection;
 }
 
 export interface AgentInfo {

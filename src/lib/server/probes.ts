@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import dns from "node:dns/promises";
 import net from "node:net";
 import { promisify } from "node:util";
+import { detectCdn } from "../cdn";
 import type { PortInfo, ProbeResult } from "../types";
 import { resolvePublicTarget } from "./safe-target";
 
@@ -68,7 +69,34 @@ async function icmpPing(ip: string): Promise<{ available: boolean; reachable: bo
   }
 }
 
-async function httpProbe(hostname: string, ip: string): Promise<{ ok: boolean; latencyMs?: number; statusCode?: number; detail: string }> {
+function headersToRecord(headers: Headers): Record<string, string> {
+  const record: Record<string, string> = {};
+  headers.forEach((value, key) => {
+    record[key.toLowerCase()] = value;
+  });
+  return record;
+}
+
+async function cnameChain(hostname: string): Promise<string[]> {
+  const chain: string[] = [];
+  let current = hostname;
+  for (let hop = 0; hop < 8; hop += 1) {
+    try {
+      const next = await dns.resolveCname(current);
+      if (!next.length) break;
+      current = next[0].replace(/\.$/, "");
+      chain.push(current);
+    } catch {
+      break;
+    }
+  }
+  return chain;
+}
+
+async function httpProbe(
+  hostname: string,
+  ip: string,
+): Promise<{ ok: boolean; latencyMs?: number; statusCode?: number; detail: string; headers: Record<string, string> }> {
   const urls = [`https://${hostname}/`, `http://${hostname}/`];
   for (const url of urls) {
     const start = Date.now();
@@ -86,6 +114,7 @@ async function httpProbe(hostname: string, ip: string): Promise<{ ok: boolean; l
         ok: true,
         latencyMs: Date.now() - start,
         statusCode: response.status,
+        headers: headersToRecord(response.headers),
         detail: `HTTP del backend ${url} → ${response.status} en ${Date.now() - start} ms (IP ${ip})`,
       };
     } catch (error) {
@@ -94,10 +123,10 @@ async function httpProbe(hostname: string, ip: string): Promise<{ ok: boolean; l
       if (url.startsWith("https://")) {
         continue;
       }
-      return { ok: false, detail: `HTTP del backend sin respuesta: ${message}` };
+      return { ok: false, detail: `HTTP del backend sin respuesta: ${message}`, headers: {} };
     }
   }
-  return { ok: false, detail: "HTTP/HTTPS del backend sin respuesta." };
+  return { ok: false, detail: "HTTP/HTTPS del backend sin respuesta.", headers: {} };
 }
 
 export async function probePublicTarget(raw: string, ports = [443, 80, 53]): Promise<ProbeResult> {
@@ -127,8 +156,19 @@ export async function probePublicTarget(raw: string, ports = [443, 80, 53]): Pro
     });
   }
 
-  const icmp = await icmpPing(ip);
-  const http = await httpProbe(resolved.hostname, ip);
+  const [icmp, http, cnames, ipContext] = await Promise.all([
+    icmpPing(ip),
+    httpProbe(resolved.hostname, ip),
+    cnameChain(resolved.hostname),
+    lookupIpContext(ip).catch(() => null),
+  ]);
+  dnsInfo.cname = cnames;
+  const cdn = detectCdn({
+    headers: http.headers,
+    cnames,
+    asn: ipContext && "asn" in ipContext ? ipContext.asn : undefined,
+    org: ipContext && "org" in ipContext ? ipContext.org : ipContext && "isp" in ipContext ? ipContext.isp : undefined,
+  });
   const openPorts = portResults.filter((p) => p.open);
   const tcpLatency = openPorts.find((p) => p.latencyMs !== undefined)?.latencyMs;
   const reachable = Boolean(icmp.reachable || http.ok || openPorts.length);
@@ -159,6 +199,9 @@ export async function probePublicTarget(raw: string, ports = [443, 80, 53]): Pro
     ports: portResults,
     dns: dnsInfo,
     icmpAvailable: icmp.available,
+    cdn,
+    asn: ipContext && "asn" in ipContext ? ipContext.asn : undefined,
+    org: ipContext && "org" in ipContext ? ipContext.org : undefined,
     detail: detailParts.join(" "),
   };
 }

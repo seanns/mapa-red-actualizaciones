@@ -1,20 +1,24 @@
 Agente local — Mapa de Red
 
 Este programa corre EN SU equipo o teléfono. Hace ping ICMP, lee ARP,
-prueba puertos TCP y traceroute. El navegador no puede hacer eso solo.
+prueba puertos TCP, traceroute y, si el puerto 80/443 responde, mira
+cabeceras HTTP para detectar CDN (Cloudflare, CloudFront, Fastly, Akamai,
+Vercel, Google Cloud CDN, Azure Front Door). No inventa un CDN si no hay señales.
 
-PC (Windows / Linux / macOS)
+Primer arranque, un solo comando
+  Linux / macOS / Termux:  bash iniciar_agente.sh
+  Windows:                 iniciar_agente.bat
+
+El lanzador busca python3 y, si falta, intenta instalarlo
+(pkg, apt, dnf, pacman, brew o winget). Si no puede elevar permisos,
+imprime la orden exacta. ping, traceroute e ip se instalan si el gestor
+lo permite. El agente en sí no necesita pip ni npm.
+
+Manual
   python agente_local.py
-  o
+  python agente_local.py --json 192.168.0.0/24
+  python agente_local.py --cdn www.cloudflare.com
   node agente_local.mjs
 
-Android (Termux, red Claro 4G/5G o Wi-Fi)
-  pkg install python
-  python agente_local.py
-
-Luego, si la web está en http://localhost, pulse Conectar.
-Si la web está en HTTPS, el navegador bloquea localhost. En ese caso:
-  python agente_local.py --json 192.168.0.0/24
-y pegue el JSON en la pestaña Importar.
-
-Nunca inventa hosts: solo informa lo que ping, ARP o TCP devolvieron.
+Si la web está en HTTPS, el navegador bloquea localhost. Pegue el JSON
+en la pestaña Importar. El campo "cdn" del JSON se conserva.

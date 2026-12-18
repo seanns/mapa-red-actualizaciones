@@ -9,6 +9,8 @@
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import http from "node:http";
+import https from "node:https";
 import net from "node:net";
 import os from "node:os";
 import dns from "node:dns/promises";
@@ -140,12 +142,95 @@ async function traceroute(host) {
   return { destino: host, saltos, crudo: text.slice(-2000), codigo: code };
 }
 
+function fetchHeaders(host) {
+  const attempt = (protocol, port) =>
+    new Promise((resolve) => {
+      const lib = protocol === "https" ? https : http;
+      const req = lib.request(
+        { host, port, path: "/", method: "GET", timeout: 4000, headers: { "User-Agent": "MapaRedAgente/1.0", Host: host } },
+        (res) => {
+          res.resume();
+          const headers = {};
+          for (const [key, value] of Object.entries(res.headers)) {
+            headers[key.toLowerCase()] = Array.isArray(value) ? value.join(", ") : String(value ?? "");
+          }
+          resolve(headers);
+        },
+      );
+      req.on("timeout", () => req.destroy());
+      req.on("error", () => resolve(null));
+      req.end();
+    });
+  return attempt("https", 443).then((headers) => headers || attempt("http", 80)).then((headers) => headers || {});
+}
+
+async function cnameChain(host) {
+  const chain = [];
+  let current = host;
+  for (let i = 0; i < 6; i += 1) {
+    try {
+      const next = await dns.resolveCname(current);
+      if (!next[0] || next[0] === current) break;
+      current = next[0].replace(/\.$/, "");
+      chain.push(current);
+    } catch {
+      break;
+    }
+  }
+  return chain;
+}
+
+function detectCdn(headers, cnames) {
+  const h = Object.fromEntries(Object.entries(headers || {}).map(([k, v]) => [k.toLowerCase(), String(v)]));
+  const names = (cnames || []).map((item) => item.toLowerCase().replace(/\.$/, ""));
+  const evidence = [];
+  let provider = null;
+  let badge = null;
+  let pop = null;
+  const hit = (name, short, source, signal, detail, edge) => {
+    if (provider) return;
+    provider = name;
+    badge = `CDN · ${short}`;
+    if (edge) pop = edge;
+    evidence.push({ source, signal, detail });
+  };
+  if (h["cf-ray"] || h["cf-cache-status"] || (h.server || "").toLowerCase().includes("cloudflare")) {
+    const edge = h["cf-ray"]?.split("-").pop()?.toUpperCase();
+    hit("Cloudflare", "Cloudflare", "header", "cf-ray", `Cabecera Cloudflare: ${h["cf-ray"] || h["cf-cache-status"] || h.server}`, edge);
+  } else if (names.some((name) => name.endsWith(".cloudflare.net"))) {
+    hit("Cloudflare", "Cloudflare", "cname", "cloudflare.net", `CNAME ${names.find((name) => name.endsWith(".cloudflare.net"))}`);
+  }
+  if (h["x-amz-cf-id"] || h["x-amz-cf-pop"] || /cloudfront/i.test(`${h.via || ""} ${h["x-cache"] || ""} ${h.server || ""}`)) {
+    hit("Amazon CloudFront", "CloudFront", "header", "x-amz-cf-id", `Cabecera CloudFront: ${h["x-amz-cf-pop"] || h["x-amz-cf-id"] || h.via || h.server}`, h["x-amz-cf-pop"]?.slice(0, 3).toUpperCase());
+  } else if (names.some((name) => name.endsWith(".cloudfront.net"))) {
+    hit("Amazon CloudFront", "CloudFront", "cname", "cloudfront.net", `CNAME ${names.find((name) => name.endsWith(".cloudfront.net"))}`);
+  }
+  if (h["x-fastly-request-id"] || h["x-served-by"] || names.some((name) => name.endsWith(".fastly.net"))) {
+    hit("Fastly", "Fastly", "header", "x-served-by", `Cabecera Fastly: ${h["x-fastly-request-id"] || h["x-served-by"] || "CNAME"}`);
+  }
+  if (Object.keys(h).some((key) => key.startsWith("akamai-") || key.startsWith("x-akamai-")) || /akamai/i.test(h.server || "") || names.some((name) => /akamai|edgekey\.net|edgesuite\.net/.test(name))) {
+    hit("Akamai", "Akamai", "header", "akamai", "Señal Akamai en cabeceras o CNAME");
+  }
+  if (h["x-vercel-id"] || h["x-vercel-cache"] || (h.server || "").toLowerCase() === "vercel") {
+    hit("Vercel", "Vercel", "header", "x-vercel-id", `Cabecera Vercel: ${h["x-vercel-id"] || h["x-vercel-cache"] || h.server}`, h["x-vercel-id"]?.split("::")[0]);
+  }
+  if (/google-edge-cache/i.test(h.server || "") || (/1\.1 google/i.test(h.via || "") && (h.age || /google/i.test(h["x-cache"] || "")))) {
+    hit("Google Cloud CDN", "Google CDN", "header", "via", `Cabecera Google Cloud CDN: ${h.via || h.server}`);
+  }
+  if (h["x-azure-ref"] || h["x-azure-fdid"] || names.some((name) => name.endsWith(".azurefd.net") || name.endsWith(".azureedge.net"))) {
+    hit("Azure Front Door", "Azure Front Door", "header", "x-azure-ref", "Señal Azure Front Door");
+  }
+  if (!provider) return { detected: false, provider: null, label: "Sin CDN detectado", badge: null, confidence: "ninguna", evidence: [] };
+  return { detected: true, provider, label: provider, badge, confidence: "alta", pop, evidence };
+}
+
 async function scanCidr(cidr, ports) {
   const targets = expandCidr(cidr);
   const arp = await arpTable();
   const arpMap = new Map(arp.map((h) => [h.ip, h]));
   const hosts = [];
   const batch = 32;
+  let cdnLeft = 16;
   for (let i = 0; i < targets.length; i += batch) {
     const slice = targets.slice(i, i + batch);
     const results = await Promise.all(
@@ -165,6 +250,10 @@ async function scanCidr(cidr, ports) {
           }
         }
         ping.puertos = open;
+        if ((open.includes(80) || open.includes(443)) && cdnLeft > 0) {
+          cdnLeft -= 1;
+          ping.cdn = detectCdn(await fetchHeaders(ip), []);
+        }
         try {
           const names = await dns.reverse(ip);
           ping.hostname = names[0];
@@ -222,6 +311,14 @@ async function readBody(req) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
 }
 
+if (process.argv.includes("--cdn")) {
+  const host = process.argv[process.argv.indexOf("--cdn") + 1];
+  const headers = await fetchHeaders(host);
+  const cnames = await cnameChain(host);
+  console.log(JSON.stringify({ host, cdn: detectCdn(headers, cnames), cnames }, null, 2));
+  process.exit(0);
+}
+
 if (process.argv.includes("--json")) {
   const cidr = process.argv[process.argv.indexOf("--json") + 1] || "192.168.0.0/24";
   const result = await scanCidr(cidr, [80, 443, 53, 22]);
@@ -251,6 +348,13 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && req.url.startsWith("/traceroute")) {
       const body = await readBody(req);
       send(res, 200, await traceroute(body.host));
+      return;
+    }
+    if (req.method === "POST" && req.url.startsWith("/cdn")) {
+      const body = await readBody(req);
+      const headers = await fetchHeaders(body.host);
+      const cnames = await cnameChain(body.host);
+      send(res, 200, { ok: true, host: body.host, cdn: detectCdn(headers, cnames), cnames });
       return;
     }
     if (req.method === "POST" && req.url.startsWith("/escanear")) {

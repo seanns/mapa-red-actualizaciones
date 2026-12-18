@@ -23,6 +23,20 @@ function kindForHost(ip?: string, hostname?: string, hop?: number): DeviceKind {
   return "desconocido";
 }
 
+function hostKey(value?: string): string | undefined {
+  const text = value?.trim().toLowerCase();
+  return text || undefined;
+}
+
+function sameProbeHost(node: DeviceNode, result: ProbeResult): boolean {
+  if (node.id === "local" || node.id === "acceso" || node.id === "nube") return false;
+  if (result.resolvedIp && node.ip === result.resolvedIp) return true;
+  if (isIpv4(result.target) && node.ip === result.target) return true;
+  const names = [hostKey(result.hostname), hostKey(result.target)].filter((item): item is string => Boolean(item));
+  const nodeNames = [hostKey(node.hostname), hostKey(node.label)].filter((item): item is string => Boolean(item));
+  return names.some((name) => nodeNames.includes(name));
+}
+
 function upsertNode(nodes: DeviceNode[], node: DeviceNode) {
   const idx = nodes.findIndex((n) => n.id === node.id || (node.ip && n.ip === node.ip));
   if (idx >= 0) {
@@ -31,6 +45,7 @@ function upsertNode(nodes: DeviceNode[], node: DeviceNode) {
       ...node,
       ports: node.ports ?? nodes[idx].ports,
       ping: node.ping ?? nodes[idx].ping,
+      cdn: node.cdn ?? nodes[idx].cdn,
       x: nodes[idx].x,
       y: nodes[idx].y,
     };
@@ -156,7 +171,7 @@ export function applyProbeToTopology(topology: TopologyState, result: ProbeResul
   const nodes = topology.nodes.map((n) => ({ ...n }));
   const links = topology.links.map((l) => ({ ...l }));
   const id = result.resolvedIp || result.target;
-  const existingLocal = nodes.find((n) => n.ip && (n.ip === result.target || n.ip === result.resolvedIp));
+  const existingLocal = nodes.find((n) => sameProbeHost(n, result));
   const nodeId = existingLocal?.id ?? `host-${id}`;
   const ping = pingFromResult({
     reachable: result.reachable,
@@ -180,7 +195,10 @@ export function applyProbeToTopology(topology: TopologyState, result: ProbeResul
     origen: topology.origin === "demo" ? "vivo" : topology.origin,
     ports: result.ports,
     ping,
-    notes: result.detail,
+    notes: undefined,
+    cdn: result.cdn,
+    asn: result.asn,
+    isp: result.org,
   });
   const from = nodes.some((n) => n.id === "nube") ? "nube" : "local";
   const status = latencyStatus(result.latencyMs ?? null, result.reachable, result.method === "http-navegador" && result.reachable);
@@ -240,6 +258,7 @@ export function applyAgentHosts(
       y: 120 + Math.floor(index / 4) * 110,
       origen: extras?.origin ?? "agente",
       ports: host.puertos?.map((port) => ({ port, open: true })),
+      cdn: host.cdn,
       ping: pingFromResult({
         reachable,
         method: methodFromSource(host.metodo, extras?.origin === "importado" ? "importado" : "agente"),

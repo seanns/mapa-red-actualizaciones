@@ -21,6 +21,7 @@ function uniqueHosts(hosts: AgentHost[]): AgentHost[] {
       hostname: host.hostname ?? prev.hostname,
       puertos: Array.from(new Set([...(prev.puertos ?? []), ...(host.puertos ?? [])])),
       metodo: host.metodo ?? prev.metodo,
+      cdn: host.cdn?.detected ? host.cdn : prev.cdn ?? host.cdn,
     });
   }
   return [...map.values()];
@@ -242,6 +243,31 @@ function parseJson(text: string, hosts: AgentHost[], hops: ParsedImport["hops"],
     if (Array.isArray(maybeHosts)) {
       for (const h of maybeHosts) {
         if (h && typeof h.ip === "string") hosts.push(h);
+      }
+    }
+    const topology = data.topologia as { nodes?: Array<Record<string, unknown>> } | undefined;
+    if (topology && Array.isArray(topology.nodes)) {
+      for (const node of topology.nodes) {
+        const ip = typeof node.ip === "string" ? node.ip : undefined;
+        const hostname = typeof node.hostname === "string" ? node.hostname : undefined;
+        if (!ip && !hostname) continue;
+        const ping = node.ping as { reachable?: boolean; avgMs?: number } | undefined;
+        const ports = Array.isArray(node.ports)
+          ? node.ports.flatMap((port) => {
+              const item = port as { port?: number; open?: boolean };
+              return item.open && typeof item.port === "number" ? [item.port] : [];
+            })
+          : undefined;
+        hosts.push({
+          ip: ip || hostname || "",
+          vivo: ping?.reachable !== false,
+          rttMs: ping?.avgMs ?? null,
+          hostname,
+          mac: typeof node.mac === "string" ? node.mac : undefined,
+          puertos: ports,
+          metodo: "json-topologia",
+          cdn: node.cdn as AgentHost["cdn"],
+        });
       }
     }
     if (Array.isArray(data.ipsLocales)) {

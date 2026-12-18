@@ -7,7 +7,7 @@
     "build": "next build --turbopack",
     "start": "next start",
     "lint": "eslint",
-    "test": "tsx --test src/lib/parser.test.ts"
+    "test": "tsx --test src/lib/parser.test.ts src/lib/cdn.test.ts src/lib/topology.test.ts"
   },
   "dependencies": {
     "next": "15.5.9",

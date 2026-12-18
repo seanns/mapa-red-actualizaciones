@@ -13,6 +13,7 @@ interface Props {
   onSelect: (id: string | null) => void;
   onMove: (id: string, x: number, y: number) => void;
   svgRef: React.RefObject<SVGSVGElement | null>;
+  soloCdn?: boolean;
 }
 
 function linkPoints(a: DeviceNode, b: DeviceNode) {
@@ -28,28 +29,35 @@ function triangle(x: number, y: number, towardX: number, towardY: number, color:
   return <polygon points={`${p1} ${p2} ${p3}`} fill={color} stroke="#041018" strokeWidth="0.6" />;
 }
 
-export function TopologyCanvas({ topology, selectedId, pdu, onSelect, onMove, svgRef }: Props) {
+const STRUCTURAL = new Set(["local", "acceso", "nube"]);
+
+export function TopologyCanvas({ topology, selectedId, pdu, onSelect, onMove, svgRef, soloCdn = false }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ x: 0, y: 0, scale: 1 });
   const drag = useRef<{ mode: "pan" | "node"; id?: string; sx: number; sy: number; ox: number; oy: number } | null>(null);
   const [pduT, setPduT] = useState(0);
 
-  const nodeMap = useMemo(() => new Map(topology.nodes.map((n) => [n.id, n])), [topology.nodes]);
+  const visibleNodes = useMemo(
+    () => topology.nodes.filter((node) => !soloCdn || node.cdn?.detected || STRUCTURAL.has(node.id)),
+    [soloCdn, topology.nodes],
+  );
+  const visibleIds = useMemo(() => new Set(visibleNodes.map((node) => node.id)), [visibleNodes]);
+  const nodeMap = useMemo(() => new Map(visibleNodes.map((n) => [n.id, n])), [visibleNodes]);
 
   useEffect(() => {
     const el = wrapRef.current;
     if (!el) return;
     const fitNow = () => {
       if (el.clientWidth < 40 || el.clientHeight < 40) return;
-      setView(fitView(topology.nodes, el.clientWidth, el.clientHeight));
+      setView(fitView(visibleNodes, el.clientWidth, el.clientHeight));
     };
     fitNow();
     const observer = new ResizeObserver(fitNow);
     observer.observe(el);
     return () => observer.disconnect();
-    // Solo reencuadra al cambiar de topología o cantidad de nodos, no al arrastrar.
+    // Solo reencuadra al cambiar de topología, cantidad visible o filtro CDN, no al arrastrar.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topology.title, topology.nodes.length]);
+  }, [topology.title, topology.nodes.length, soloCdn, visibleNodes.length]);
 
   useEffect(() => {
     if (!pdu) return;
@@ -112,7 +120,7 @@ export function TopologyCanvas({ topology, selectedId, pdu, onSelect, onMove, sv
   const fit = () => {
     const el = wrapRef.current;
     if (!el) return;
-    setView(fitView(topology.nodes, el.clientWidth, el.clientHeight));
+    setView(fitView(visibleNodes, el.clientWidth, el.clientHeight));
   };
 
   const pduNodeA = pdu ? nodeMap.get(pdu.fromId) : undefined;
@@ -131,6 +139,11 @@ export function TopologyCanvas({ topology, selectedId, pdu, onSelect, onMove, sv
           Ajustar
         </button>
       </div>
+      {soloCdn && !topology.nodes.some((node) => node.cdn?.detected) && (
+        <p className="muted" style={{ position: "absolute", zIndex: 2, top: 46, left: 8, right: 8 }}>
+          Ningún CDN detectado en este mapa. Pruebe `cdn www.cloudflare.com` en la consola.
+        </p>
+      )}
       <svg
         ref={svgRef}
         xmlns="http://www.w3.org/2000/svg"
@@ -147,10 +160,10 @@ export function TopologyCanvas({ topology, selectedId, pdu, onSelect, onMove, sv
           {topology.links.map((link) => {
             const a = nodeMap.get(link.from);
             const b = nodeMap.get(link.to);
-            if (!a || !b) return null;
+            if (!a || !b || !visibleIds.has(a.id) || !visibleIds.has(b.id)) return null;
             return <LinkShape key={link.id} link={link} a={a} b={b} />;
           })}
-          {topology.nodes.map((node) => (
+          {visibleNodes.map((node) => (
             <g
               key={node.id}
               transform={`translate(${node.x} ${node.y})`}
@@ -161,6 +174,7 @@ export function TopologyCanvas({ topology, selectedId, pdu, onSelect, onMove, sv
               style={{ cursor: "grab" }}
             >
               {selectedId === node.id && <circle r="36" fill="none" stroke="#62c7ee" strokeWidth="2" />}
+              {node.cdn?.detected && <circle r="40" fill="none" stroke="#f5b942" strokeDasharray="4 3" strokeWidth="1.6" />}
               <g transform="translate(-27 -30) scale(0.84)">
                 <GlyphShape kind={node.kind} />
               </g>
@@ -170,6 +184,14 @@ export function TopologyCanvas({ topology, selectedId, pdu, onSelect, onMove, sv
               <text y="54" textAnchor="middle" fill="#8aa4b5" fontSize="10">
                 {node.ip || node.hostname || ""}
               </text>
+              {node.cdn?.badge && (
+                <g transform="translate(0 -50)">
+                  <rect x={-70} y={-12} width={140} height={18} rx={3} fill="#10243a" stroke="#f5b942" />
+                  <text textAnchor="middle" y="2" fill="#ffd789" fontSize="11">
+                    {node.cdn.badge}
+                  </text>
+                </g>
+              )}
               {node.ping && (
                 <g transform="translate(22 -28)">
                   <rect x="-2" y="-10" width="52" height="14" rx="3" fill="#07141f" stroke={statusColor(node.ping.reachable === false ? "timeout" : node.ping.avgMs && node.ping.avgMs > 80 ? "alto" : "ok")} />

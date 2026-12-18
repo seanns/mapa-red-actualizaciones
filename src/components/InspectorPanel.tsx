@@ -70,6 +70,30 @@ export function InspectorPanel({ node, onReping, onTraceroute, onPdu }: Props) {
         {node.notes && <p className="muted">{node.notes}</p>}
       </div>
       <div className="panel-section">
+        <h3>CDN / Edge</h3>
+        {!node.cdn && <p className="muted">Sin consulta de CDN para este nodo. En un destino público use Re-Ping o el comando `cdn &lt;dominio&gt;`.</p>}
+        {node.cdn && !node.cdn.detected && <p className="muted">Sin CDN detectado. No aparecieron cabeceras, CNAME ni ASN de un CDN conocido.</p>}
+        {node.cdn?.detected && (
+          <div className="kv">
+            <span>Proveedor</span>
+            <b>{node.cdn.provider}</b>
+            <span>PoP / borde</span>
+            <b>{node.cdn.pop || "No expuesto"}</b>
+            <span>Confianza</span>
+            <b>{node.cdn.confidence}</b>
+          </div>
+        )}
+        {node.cdn?.evidence?.length ? (
+          <ul className="muted">
+            {node.cdn.evidence.map((item) => (
+              <li key={`${item.source}-${item.signal}-${item.detail}`}>
+                {item.source}: {item.detail}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
+      <div className="panel-section">
         <h3>Puertos / servicios</h3>
         {node.ports?.length ? (
           <ul className="muted">

@@ -225,6 +225,114 @@ def traceroute(host):
     return {"destino": host, "saltos": hops, "crudo": text[-2000:], "codigo": code}
 
 
+def fetch_http_headers(host):
+    try:
+        import http.client
+    except Exception:
+        return {}
+    for use_tls, port in ((True, 443), (False, 80)):
+        conn = None
+        try:
+            conn = http.client.HTTPSConnection(host, port, timeout=4) if use_tls else http.client.HTTPConnection(host, port, timeout=4)
+            conn.request("GET", "/", headers={"User-Agent": "MapaRedAgente/1.0", "Host": host})
+            resp = conn.getresponse()
+            headers = {}
+            for key, value in resp.getheaders():
+                headers[key.lower()] = value
+            resp.read()
+            return headers
+        except Exception:
+            continue
+        finally:
+            if conn:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+    return {}
+
+
+def cname_chain(host):
+    dig = which(["dig"])
+    if not dig:
+        return []
+    chain = []
+    current = host
+    for _ in range(6):
+        code, out, _ = run([dig, "+short", "CNAME", current], timeout=4)
+        if code != 0:
+            break
+        nxt = ""
+        for line in out.splitlines():
+            line = line.strip().rstrip(".")
+            if line:
+                nxt = line
+                break
+        if not nxt or nxt == current:
+            break
+        chain.append(nxt)
+        current = nxt
+    return chain
+
+
+def detect_cdn(headers, cnames):
+    headers = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
+    cnames = [str(item).lower().rstrip(".") for item in (cnames or [])]
+    evidence = []
+    provider = None
+    badge = None
+    pop = None
+
+    def hit(name, short, source, signal, detail, edge=None):
+        nonlocal provider, badge, pop
+        if provider:
+            return
+        provider = name
+        badge = "CDN · " + short
+        if edge and not pop:
+            pop = edge
+        evidence.append({"source": source, "signal": signal, "detail": detail})
+
+    cf_ray = headers.get("cf-ray", "")
+    if cf_ray or headers.get("cf-cache-status") or "cloudflare" in headers.get("server", "").lower():
+        edge = cf_ray.split("-")[-1].upper() if cf_ray and len(cf_ray.split("-")[-1]) >= 3 else None
+        hit("Cloudflare", "Cloudflare", "header", "cf-ray" if cf_ray else "server", "Cabecera Cloudflare: %s" % (cf_ray or headers.get("cf-cache-status") or headers.get("server")), edge)
+    elif any(name.endswith(".cloudflare.net") or name.endswith(".cdn.cloudflare.net") for name in cnames):
+        match = next(name for name in cnames if "cloudflare.net" in name)
+        hit("Cloudflare", "Cloudflare", "cname", "cloudflare.net", "CNAME %s" % match)
+
+    if headers.get("x-amz-cf-id") or headers.get("x-amz-cf-pop") or "cloudfront" in headers.get("via", "").lower() or "cloudfront" in headers.get("x-cache", "").lower() or "cloudfront" in headers.get("server", "").lower():
+        pop_raw = headers.get("x-amz-cf-pop", "")
+        edge = pop_raw[:3].upper() if len(pop_raw) >= 3 else None
+        hit("Amazon CloudFront", "CloudFront", "header", "x-amz-cf-id", "Cabecera CloudFront: %s" % (headers.get("x-amz-cf-pop") or headers.get("x-amz-cf-id") or headers.get("via") or headers.get("server")), edge)
+    elif any(name.endswith(".cloudfront.net") for name in cnames):
+        hit("Amazon CloudFront", "CloudFront", "cname", "cloudfront.net", "CNAME %s" % next(name for name in cnames if name.endswith(".cloudfront.net")))
+
+    if headers.get("x-fastly-request-id") or headers.get("x-served-by") or any(name.endswith(".fastly.net") for name in cnames):
+        hit("Fastly", "Fastly", "header", "x-served-by", "Cabecera Fastly: %s" % (headers.get("x-fastly-request-id") or headers.get("x-served-by") or "CNAME"))
+    if any(key.startswith("akamai-") or key.startswith("x-akamai-") for key in headers) or "akamai" in headers.get("server", "").lower() or any("akamai" in name or "edgekey.net" in name or "edgesuite.net" in name for name in cnames):
+        hit("Akamai", "Akamai", "header", "akamai", "Señal Akamai en cabeceras o CNAME")
+    if headers.get("x-vercel-id") or headers.get("x-vercel-cache") or headers.get("server", "").lower() == "vercel":
+        vercel = headers.get("x-vercel-id", "")
+        hit("Vercel", "Vercel", "header", "x-vercel-id", "Cabecera Vercel: %s" % (vercel or headers.get("x-vercel-cache") or headers.get("server")), vercel.split("::")[0] if vercel else None)
+    if "google-edge-cache" in headers.get("server", "").lower() or ("1.1 google" in headers.get("via", "").lower() and (headers.get("age") or "google" in headers.get("x-cache", "").lower())):
+        hit("Google Cloud CDN", "Google CDN", "header", "via", "Cabecera Google Cloud CDN: %s" % headers.get("via", headers.get("server", "")))
+    if headers.get("x-azure-ref") or headers.get("x-azure-fdid") or any(name.endswith(".azurefd.net") or name.endswith(".azureedge.net") for name in cnames):
+        hit("Azure Front Door", "Azure Front Door", "header", "x-azure-ref", "Señal Azure Front Door")
+
+    if not provider:
+        return {"detected": False, "provider": None, "label": "Sin CDN detectado", "badge": None, "confidence": "ninguna", "evidence": []}
+    return {
+        "detected": True,
+        "provider": provider,
+        "label": provider,
+        "badge": badge,
+        "confidence": "alta" if evidence else "ninguna",
+        "pop": pop,
+        "evidence": evidence,
+    }
+
+
 def expand_cidr(cidr, limit=256):
     net = ipaddress.ip_network(cidr, strict=False)
     hosts = [str(ip) for ip in net.hosts()]
@@ -240,6 +348,8 @@ def scan_cidr(cidr, ports):
     targets = expand_cidr(cidr)
     arp_entries, _ = arp_table()
     arp_map = {item["ip"]: item for item in arp_entries}
+    cdn_lock = threading.Lock()
+    cdn_left = {"n": 16}
 
     def worker(ip):
         result = ping_host(ip, 1)
@@ -257,6 +367,15 @@ def scan_cidr(cidr, ports):
                 if ok:
                     open_ports.append(port)
         result["puertos"] = open_ports
+        if 80 in open_ports or 443 in open_ports:
+            tomar = False
+            with cdn_lock:
+                if cdn_left["n"] > 0:
+                    cdn_left["n"] -= 1
+                    tomar = True
+            if tomar:
+                headers = fetch_http_headers(ip)
+                result["cdn"] = detect_cdn(headers, [])
         try:
             result["hostname"] = socket.getfqdn(ip)
             if result["hostname"] == ip:
@@ -373,6 +492,12 @@ class Handler(BaseHTTPRequestHandler):
                 ok, lat = tcp_check(data.get("host"), int(data.get("port") or 80))
                 self._json({"ok": True, "abierto": ok, "latencyMs": lat})
                 return
+            if self.path.startswith("/cdn"):
+                host = data.get("host")
+                headers = fetch_http_headers(host)
+                cnames = cname_chain(host)
+                self._json({"ok": True, "host": host, "cdn": detect_cdn(headers, cnames), "cnames": cnames})
+                return
             if self.path.startswith("/escanear"):
                 cidr = data.get("cidr") or "192.168.0.0/24"
                 ports = data.get("puertos") or [80, 443, 53]
@@ -391,6 +516,7 @@ def main():
     parser.add_argument("--json", metavar="CIDR", help="Ejecuta un escaneo y escribe JSON en stdout")
     parser.add_argument("--ping", metavar="HOST")
     parser.add_argument("--traceroute", metavar="HOST")
+    parser.add_argument("--cdn", metavar="HOST", help="Detecta CDN por cabeceras HTTP y CNAME")
     args = parser.parse_args()
 
     if args.json:
@@ -401,6 +527,11 @@ def main():
         return
     if args.traceroute:
         print(json.dumps(traceroute(args.traceroute), ensure_ascii=False, indent=2))
+        return
+    if args.cdn:
+        headers = fetch_http_headers(args.cdn)
+        cnames = cname_chain(args.cdn)
+        print(json.dumps({"host": args.cdn, "cdn": detect_cdn(headers, cnames), "cnames": cnames}, ensure_ascii=False, indent=2))
         return
 
     server = ThreadingHTTPServer(("0.0.0.0", args.puerto), Handler)

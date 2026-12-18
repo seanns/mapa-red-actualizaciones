@@ -16,6 +16,7 @@ import {
   pingAgent,
 } from "@/lib/agent-client";
 import { browserHttpProbe, fetchJson, guessLocalIp, readNavigatorConnection } from "@/lib/browser-probes";
+import { describeCdn } from "@/lib/cdn";
 import { DEMO_MOVIL, DEMO_WIFI } from "@/lib/demo";
 import { classifyAddress, expandCidr, isIpv4, normalizeTarget, parseCidr } from "@/lib/ip";
 import { applyLayout } from "@/lib/layouts";
@@ -69,6 +70,7 @@ export function MapaRedApp() {
   const [importText, setImportText] = useState("");
   const [importSummary, setImportSummary] = useState("");
   const [pdu, setPdu] = useState<PduAnimation | null>(null);
+  const [soloCdn, setSoloCdn] = useState(false);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const topoRef = useRef(topology);
   topoRef.current = topology;
@@ -204,6 +206,7 @@ export function MapaRedApp() {
           backend.reachable ? "ok" : "warn",
           `Backend (${backend.method}): ${backend.detail}`,
         );
+        pushLog(backend.cdn?.detected ? "ok" : "info", describeCdn(backend.cdn));
       } catch (error) {
         applyTopo(applyProbeToTopology(base, http));
         pushLog("error", error instanceof Error ? error.message : "La sonda del backend falló.");
@@ -281,6 +284,25 @@ export function MapaRedApp() {
     }
     const found = live.nodes.filter((n) => n.ping?.method === "http-navegador" && n.ping.reachable).length;
     pushLog("info", `Barrido web terminado. Hosts con HTTP visible: ${found}. Para ICMP/ARP use el agente local.`);
+    if (hosts[0] && classifyAddress(hosts[0]) === "publica") {
+      const sample = hosts.slice(0, 8);
+      pushLog("info", "Rango público: el backend revisa CDN (cabeceras, CNAME y ASN) en los primeros destinos.");
+      for (const host of sample) {
+        if (cancelRef.current) break;
+        try {
+          const backend = await fetchJson<ProbeResult>("/api/sonda", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ target: host }),
+          });
+          live = applyProbeToTopology(live, backend);
+          pushLog(backend.cdn?.detected ? "ok" : "info", `${host}: ${describeCdn(backend.cdn)}`);
+        } catch (error) {
+          pushLog("warn", `${host}: ${error instanceof Error ? error.message : "sin sonda de CDN"}`);
+        }
+      }
+      applyTopo(live);
+    }
     setScanning(false);
   }, [agentConnected, agentMeta, agentUrl, applyTopo, cidr, liveBase, pushLog]);
 
@@ -466,7 +488,7 @@ export function MapaRedApp() {
       case "ayuda":
         pushLog(
           "info",
-          "Comandos: help, ping <host>, scan <cidr>, traceroute <host>, contexto, demo wifi, demo movil, export json, export png, clear. ping usa HTTP del navegador y, si el destino es público, sondas del backend. scan de LAN sin agente solo intenta HTTP.",
+          "Comandos: help, ping <host>, cdn <dominio>, scan <cidr>, traceroute <host>, contexto, demo wifi, demo movil, export json, export png, clear. cdn y ping público leen cabeceras HTTP, CNAME y ASN. Si no hay señales, el resultado es «Sin CDN detectado». Pruebe: cdn www.cloudflare.com",
         );
         break;
       case "clear":
@@ -474,7 +496,8 @@ export function MapaRedApp() {
         setLogs([]);
         break;
       case "ping":
-        if (!arg) pushLog("warn", "Uso: ping <host>");
+      case "cdn":
+        if (!arg) pushLog("warn", verb.toLowerCase() === "cdn" ? "Uso: cdn <dominio>. Ejemplo: cdn www.cloudflare.com" : "Uso: ping <host>");
         else await probeHost(arg);
         break;
       case "scan":
@@ -606,6 +629,9 @@ export function MapaRedApp() {
           <button className={`chip ${layout === "traceroute" ? "active" : ""}`} type="button" onClick={() => relayout("traceroute")}>
             Ruta Traceroute
           </button>
+          <button className={`chip ${soloCdn ? "active" : ""}`} type="button" onClick={() => setSoloCdn((value) => !value)}>
+            {soloCdn ? "Ver toda la red" : "Filtrar CDN"}
+          </button>
           <button className="btn" type="button" onClick={exportJson}>
             Exportar JSON
           </button>
@@ -647,6 +673,7 @@ export function MapaRedApp() {
               }))
             }
             svgRef={svgRef}
+            soloCdn={soloCdn}
           />
         </div>
         <div className={tab === "inspector" ? "show" : ""}>

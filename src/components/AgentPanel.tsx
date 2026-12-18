@@ -56,9 +56,19 @@ export function AgentPanel({ url, connected, info, busy, cidr, onUrl, onConnect,
       </div>
       <div className="panel-section">
         <h3>Descargar script</h3>
-        <p className="muted">Un solo archivo, sin dependencias. En Termux: `pkg install python` y ejecute el .py.</p>
+        <p className="muted">
+          El agente usa solo la biblioteca estándar: no hace falta pip ni npm. El lanzador de primer arranque
+          busca Python y, si faltan, intenta instalar ping, traceroute/tracert, arp e ip. Si hace falta sudo
+          o administrador, imprime la orden exacta de una línea.
+        </p>
         <div className="btn-row">
-          <a className="btn primary" href="/agente/agente_local.py" download>
+          <a className="btn primary" href="/agente/iniciar_agente.sh" download>
+            Lanzador Linux / Termux
+          </a>
+          <a className="btn primary" href="/agente/iniciar_agente.bat" download>
+            Lanzador Windows
+          </a>
+          <a className="btn" href="/agente/agente_local.py" download>
             Python (PC y Termux)
           </a>
           <a className="btn" href="/agente/agente_local.mjs" download>
@@ -69,9 +79,19 @@ export function AgentPanel({ url, connected, info, busy, cidr, onUrl, onConnect,
           </a>
         </div>
         <pre className="muted" style={{ whiteSpace: "pre-wrap" }}>
-{`python agente_local.py
+{`# Primer arranque, un solo comando
+bash iniciar_agente.sh
+iniciar_agente.bat
+
+python agente_local.py
+python agente_local.py --cdn www.cloudflare.com
 python agente_local.py --json 192.168.0.0/24`}
         </pre>
+        <p className="muted">
+          Si el puerto 80 o 443 responde, el agente lee cabeceras HTTP y busca CNAME para detectar CDN.
+          Si no hay señales, el JSON dice «Sin CDN detectado». La app web se arranca con ./start.sh en
+          Linux, macOS o Termux, y con start.bat o .\start.ps1 en Windows.
+        </p>
       </div>
     </aside>
   );

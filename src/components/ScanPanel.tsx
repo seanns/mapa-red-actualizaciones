@@ -1,6 +1,6 @@
 "use client";
 
-import { CIDR_PRESETS, CLARO_ROUTER_PRESETS, PUBLIC_PRESETS } from "@/lib/ip";
+import { CDN_PRESETS, CIDR_PRESETS, CLARO_ROUTER_PRESETS, PUBLIC_PRESETS } from "@/lib/ip";
 import type { ClientNetworkContext } from "@/lib/types";
 
 interface Props {
@@ -113,12 +113,20 @@ export function ScanPanel({
           type="text"
           value={customHost}
           onChange={(e) => onCustomHost(e.target.value)}
-          placeholder="8.8.8.8 o www.claro.com.pe"
+          placeholder="www.cloudflare.com, 8.8.8.8 o un dominio"
         />
         <div className="btn-row" style={{ marginTop: 8 }}>
           <button className="btn primary" type="button" onClick={() => onProbeHost(customHost)}>
             Probar destino
           </button>
+        </div>
+        <p className="muted">La sonda pública revisa cabeceras, CNAME y ASN para detectar CDN. Prueba rápida en la consola: `cdn www.cloudflare.com`.</p>
+        <div className="btn-row" style={{ marginTop: 8 }}>
+          {CDN_PRESETS.map((item) => (
+            <button key={item.host} className="chip" type="button" onClick={() => onProbeHost(item.host)}>
+              {item.label}
+            </button>
+          ))}
         </div>
         <div className="btn-row" style={{ marginTop: 8 }}>
           {PUBLIC_PRESETS.map((item) => (

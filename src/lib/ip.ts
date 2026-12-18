@@ -139,6 +139,14 @@ export const CIDR_PRESETS = [
   "100.64.0.0/24",
 ];
 
+export const CDN_PRESETS = [
+  { host: "www.cloudflare.com", label: "CDN Cloudflare" },
+  { host: "aws.amazon.com", label: "CDN CloudFront (AWS)" },
+  { host: "www.fastly.com", label: "CDN Fastly" },
+  { host: "www.akamai.com", label: "CDN Akamai" },
+  { host: "vercel.com", label: "CDN Vercel" },
+];
+
 export const PUBLIC_PRESETS = [
   { host: "8.8.8.8", label: "DNS Google 8.8.8.8" },
   { host: "1.1.1.1", label: "DNS Cloudflare 1.1.1.1" },

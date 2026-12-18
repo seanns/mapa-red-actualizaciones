@@ -65,7 +65,7 @@ export function CliDrawer({ open, lines, onToggle, onCommand }: Props) {
               type="text"
               value={value}
               onChange={(e) => setValue(e.target.value)}
-              placeholder="ping 8.8.8.8 · scan 192.168.0.0/24 · help"
+              placeholder="cdn www.cloudflare.com · ping 1.1.1.1 · help"
             />
             <button className="btn primary" type="submit">
               Enviar
