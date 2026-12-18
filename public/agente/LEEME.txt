@@ -1,0 +1,20 @@
+Agente local — Mapa de Red
+
+Este programa corre EN SU equipo o teléfono. Hace ping ICMP, lee ARP,
+prueba puertos TCP y traceroute. El navegador no puede hacer eso solo.
+
+PC (Windows / Linux / macOS)
+  python agente_local.py
+  o
+  node agente_local.mjs
+
+Android (Termux, red Claro 4G/5G o Wi-Fi)
+  pkg install python
+  python agente_local.py
+
+Luego, si la web está en http://localhost, pulse Conectar.
+Si la web está en HTTPS, el navegador bloquea localhost. En ese caso:
+  python agente_local.py --json 192.168.0.0/24
+y pegue el JSON en la pestaña Importar.
+
+Nunca inventa hosts: solo informa lo que ping, ARP o TCP devolvieron.
