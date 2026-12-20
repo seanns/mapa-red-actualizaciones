@@ -78,7 +78,12 @@ PY
     case "$nombre" in
       node_modules|.next|.git|.instalacion) continue ;;
     esac
-    cp -a "$item" "$RAIZ/"
+    if [[ -d "$item" ]]; then
+      mkdir -p "$RAIZ/$nombre"
+      cp -a "$item"/. "$RAIZ/$nombre/"
+    else
+      cp -a "$item" "$RAIZ/$nombre"
+    fi
   done
   shopt -u dotglob
   if [[ -f "$RAIZ/package-lock.json" ]]; then

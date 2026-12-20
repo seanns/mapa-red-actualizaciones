@@ -99,7 +99,18 @@ function Install-Actualizacion($cfg, [string]$Sha) {
       if (-not (Test-RutaSegura $destino $PSScriptRoot)) {
         throw "Ruta de actualizacion rechazada: $($_.Name)"
       }
-      Copy-Item -Path $_.FullName -Destination $destino -Recurse -Force
+      if ($_.PSIsContainer) {
+        if (-not (Test-Path $destino)) { New-Item -ItemType Directory -Force -Path $destino | Out-Null }
+        Get-ChildItem -Path $_.FullName -Force | ForEach-Object {
+          $hijo = Join-Path $destino $_.Name
+          if (-not (Test-RutaSegura $hijo $PSScriptRoot)) {
+            throw "Ruta de actualizacion rechazada: $($_.Name)"
+          }
+          Copy-Item -Path $_.FullName -Destination $hijo -Recurse -Force
+        }
+      } else {
+        Copy-Item -Path $_.FullName -Destination $destino -Force
+      }
     }
 
     $lockDespues = ""
