@@ -84,6 +84,7 @@ PY
     else
       cp -a "$item" "$RAIZ/$nombre"
     fi
+    # cp -a origen/. destino/ fusiona el contenido y no crea destino/origen.
   done
   shopt -u dotglob
   if [[ -f "$RAIZ/package-lock.json" ]]; then

@@ -75,6 +75,22 @@ function Test-RutaSegura([string]$Destino, [string]$Raiz) {
   return $full.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)
 }
 
+function Copy-Actualizacion([string]$Origen, [string]$Destino) {
+  if (-not (Test-RutaSegura $Destino $PSScriptRoot)) {
+    throw "Ruta de actualizacion rechazada: $Destino"
+  }
+  if (Test-Path $Origen -PathType Container) {
+    if (-not (Test-Path $Destino)) { New-Item -ItemType Directory -Force -Path $Destino | Out-Null }
+    Get-ChildItem -Path $Origen -Force | ForEach-Object {
+      Copy-Actualizacion $_.FullName (Join-Path $Destino $_.Name)
+    }
+    return
+  }
+  $padre = Split-Path -Parent $Destino
+  if ($padre -and -not (Test-Path $padre)) { New-Item -ItemType Directory -Force -Path $padre | Out-Null }
+  Copy-Item -Path $Origen -Destination $Destino -Force
+}
+
 function Install-Actualizacion($cfg, [string]$Sha) {
   $tmp = Join-Path $env:TEMP ("mapa-red-update-" + [guid]::NewGuid().ToString("N"))
   New-Item -ItemType Directory -Force -Path $tmp | Out-Null
@@ -99,18 +115,7 @@ function Install-Actualizacion($cfg, [string]$Sha) {
       if (-not (Test-RutaSegura $destino $PSScriptRoot)) {
         throw "Ruta de actualizacion rechazada: $($_.Name)"
       }
-      if ($_.PSIsContainer) {
-        if (-not (Test-Path $destino)) { New-Item -ItemType Directory -Force -Path $destino | Out-Null }
-        Get-ChildItem -Path $_.FullName -Force | ForEach-Object {
-          $hijo = Join-Path $destino $_.Name
-          if (-not (Test-RutaSegura $hijo $PSScriptRoot)) {
-            throw "Ruta de actualizacion rechazada: $($_.Name)"
-          }
-          Copy-Item -Path $_.FullName -Destination $hijo -Recurse -Force
-        }
-      } else {
-        Copy-Item -Path $_.FullName -Destination $destino -Force
-      }
+      Copy-Actualizacion $_.FullName $destino
     }
 
     $lockDespues = ""
