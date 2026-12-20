@@ -121,9 +121,16 @@ export async function browserHttpProbe(target: string, timeoutMs = 3500): Promis
 
 export async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
-  if (!response.ok) {
-    const text = await response.text();
-    throw new Error(text || `Error HTTP ${response.status}`);
+  const text = await response.text();
+  let data: unknown = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = null;
   }
-  return (await response.json()) as T;
+  if (!response.ok) {
+    const obj = data && typeof data === "object" ? (data as { error?: string; detail?: string }) : null;
+    throw new Error(obj?.error || obj?.detail || text || `Error HTTP ${response.status}`);
+  }
+  return data as T;
 }

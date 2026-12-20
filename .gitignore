@@ -41,3 +41,10 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# estado local del actualizador
+.instalacion/
+instalador/
+
+# historial local de tareas
+.datos/

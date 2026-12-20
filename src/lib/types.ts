@@ -14,6 +14,10 @@ export type DeviceKind =
 
 export type LinkStatus = "ok" | "alto" | "parcial" | "timeout" | "desconocido";
 
+export type LinkKind = "red" | "servicio";
+
+export type UiTheme = "negro" | "claro" | "azul" | "contraste";
+
 export type ProbeMethod =
   | "http-navegador"
   | "backend-http"
@@ -29,7 +33,7 @@ export type ProbeMethod =
 
 export type DataOrigin = "demo" | "vivo" | "importado" | "agente" | "mixto";
 
-export type LayoutMode = "jerarquico" | "estrella" | "traceroute";
+export type LayoutMode = "jerarquico" | "estrella" | "traceroute" | "legible";
 
 export type ScanModeLabel =
   | "Demo / Ejemplo"
@@ -37,7 +41,9 @@ export type ScanModeLabel =
   | "Backend público"
   | "Agente local"
   | "Importado"
-  | "Mixto";
+  | "Mixto"
+  | "Diagnóstico"
+  | "Dominios";
 
 export interface PortInfo {
   port: number;
@@ -79,6 +85,8 @@ export interface DeviceNode {
   notes?: string;
   origen: DataOrigin;
   cdn?: CdnDetection;
+  cnames?: string[];
+  servicios?: string[];
 }
 
 export interface TopologyLink {
@@ -89,6 +97,8 @@ export interface TopologyLink {
   status: LinkStatus;
   label?: string;
   method?: ProbeMethod;
+  kind?: LinkKind;
+  relacion?: string;
 }
 
 export interface TopologyState {

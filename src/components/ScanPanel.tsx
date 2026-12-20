@@ -1,6 +1,7 @@
 "use client";
 
 import { CDN_PRESETS, CIDR_PRESETS, CLARO_ROUTER_PRESETS, PUBLIC_PRESETS } from "@/lib/ip";
+import type { RedLocalSnapshot } from "@/lib/diagnostico";
 import type { ClientNetworkContext } from "@/lib/types";
 
 interface Props {
@@ -10,6 +11,7 @@ interface Props {
   progress: number;
   progressText: string;
   context: ClientNetworkContext | null;
+  redLocal: RedLocalSnapshot | null;
   onCidr: (value: string) => void;
   onCustomHost: (value: string) => void;
   onScanCidr: () => void;
@@ -25,6 +27,7 @@ export function ScanPanel({
   progress,
   progressText,
   context,
+  redLocal,
   onCidr,
   onCustomHost,
   onScanCidr,
@@ -35,11 +38,11 @@ export function ScanPanel({
   return (
     <aside className="panel show">
       <div className="panel-section">
-        <h2>Escaneo real desde navegador</h2>
+        <h2>Escaneo de alcance</h2>
         <p className="honesty">
-          El navegador no puede enviar ICMP ni ARP. Aquí se mide contexto real (IP pública, operadora, ASN,
-          `navigator.connection`) y tiempos HTTP/HTTPS. Los destinos públicos también se prueban con TCP/HTTP/DNS/ICMP
-          del backend. La LAN se confirma con el agente local.
+          El escaneo dibuja lo que este equipo puede alcanzar: LAN real, puerta de enlace, DNS del proveedor y destinos
+          públicos por Internet, con detección de CDN. El navegador no envía ICMP ni ARP; la LAN se confirma con el
+          agente local. Las sondas públicas usan GET/HEAD, DNS y TCP.
         </p>
       </div>
       <div className="panel-section">
@@ -60,7 +63,13 @@ export function ScanPanel({
               : "API no disponible"}
           </b>
           <span>IP local</span>
-          <b>{context?.localIpGuess || "No expuesta por el navegador"}</b>
+          <b>{redLocal?.interfazActiva?.ipv4 || context?.localIpGuess || "No expuesta por el navegador"}</b>
+          <span>Puerta de enlace</span>
+          <b>{redLocal?.puertaEnlace || redLocal?.interfazActiva?.puertaEnlace || "Pendiente"}</b>
+          <span>DNS del equipo</span>
+          <b>{redLocal?.dnsConfigurados?.join(", ") || "Pendiente"}</b>
+          <span>CIDR local</span>
+          <b>{redLocal?.cidrSugerido || "Pendiente"}</b>
         </div>
         <div className="btn-row" style={{ marginTop: 8 }}>
           <button className="btn primary" type="button" onClick={onDetectContext}>
@@ -70,14 +79,23 @@ export function ScanPanel({
       </div>
       <div className="panel-section">
         <h3>Rango local / CIDR</h3>
-        <input type="text" value={cidr} onChange={(e) => onCidr(e.target.value)} placeholder="192.168.0.0/24" />
+        <input type="text" value={cidr} onChange={(e) => onCidr(e.target.value)} placeholder="10.0.0.0/24" />
         <div className="btn-row" style={{ marginTop: 8 }}>
+          {redLocal?.cidrSugerido && (
+            <button className="chip active" type="button" onClick={() => onCidr(redLocal.cidrSugerido!)}>
+              LAN real {redLocal.cidrSugerido}
+            </button>
+          )}
           {CIDR_PRESETS.map((item) => (
             <button key={item} className="chip" type="button" onClick={() => onCidr(item)}>
               {item}
             </button>
           ))}
         </div>
+        <p className="muted">
+          Escanear rango usa la LAN de este equipo, añade DNS y puerta de enlace, y comprueba destinos públicos a los
+          que hay salida por el proveedor (DNS y CDN).
+        </p>
         <div className="btn-row" style={{ marginTop: 8 }}>
           <button className="btn primary" type="button" disabled={scanning} onClick={onScanCidr}>
             Escanear rango

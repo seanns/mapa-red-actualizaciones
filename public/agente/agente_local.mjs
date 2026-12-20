@@ -18,6 +18,65 @@ import dns from "node:dns/promises";
 const execFileAsync = promisify(execFile);
 const IS_WIN = process.platform === "win32";
 const PORT = Number(process.argv.includes("--puerto") ? process.argv[process.argv.indexOf("--puerto") + 1] : 8765);
+const MAX_BODY = 8192;
+const HOST_RE = /^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))*$/i;
+const ORIGEN_LOCAL = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/i;
+
+function ipv4Valida(value) {
+  const parts = String(value).split(".");
+  return parts.length === 4 && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) >= 0 && Number(part) <= 255);
+}
+
+function hostValido(host) {
+  if (typeof host !== "string") return false;
+  const value = host.trim();
+  if (!value || value.startsWith("-") || value.length > 253 || /^\d+$/.test(value)) return false;
+  if (ipv4Valida(value)) return true;
+  return HOST_RE.test(value);
+}
+
+function ipEnRedLocal(ip) {
+  if (!ipv4Valida(ip)) return false;
+  const [a, b] = ip.split(".").map(Number);
+  if (a === 10 || a === 127) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 169 && b === 254) return true;
+  return false;
+}
+
+function cidrLocal(cidr) {
+  const [base, prefixRaw] = String(cidr || "").split("/");
+  const prefix = Number(prefixRaw ?? 32);
+  if (!ipv4Valida(base) || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) return false;
+  const hosts = [];
+  try {
+    hosts.push(...expandCidr(cidr, 256));
+  } catch {
+    return false;
+  }
+  return hosts.length > 0 && hosts.every((ip) => ipEnRedLocal(ip));
+}
+
+function puertosValidos(ports, fallback) {
+  if (ports == null) return [...fallback];
+  if (!Array.isArray(ports)) throw new Error("La lista de puertos no es válida.");
+  const out = [];
+  for (const item of ports) {
+    const port = Number(item);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Hay un puerto fuera del rango 1-65535.");
+    if (!out.includes(port)) out.push(port);
+    if (out.length >= 8) break;
+  }
+  if (!out.length) throw new Error("Indique al menos un puerto TCP válido.");
+  return out;
+}
+
+function origenPermitido(origin) {
+  if (!origin) return null;
+  return ORIGEN_LOCAL.test(origin.trim()) ? origin.trim() : false;
+}
 
 function localIps() {
   const out = [];
@@ -51,6 +110,8 @@ async function defaultGateway() {
 }
 
 async function pingHost(host, count = 1) {
+  if (!hostValido(host)) throw new Error("Host no válido.");
+  count = Math.max(1, Math.min(4, Number(count) || 1));
   const args = IS_WIN ? ["-n", String(count), "-w", "1000", host] : ["-c", String(count), "-W", "1", host];
   const { text, code } = await run("ping", args, Math.max(4000, count * 2000 + 2000));
   const times = [...text.matchAll(/(?:time|tiempo)[=<]\s*([\d.]+)\s*ms/gi)].map((m) => Number(m[1]));
@@ -102,10 +163,10 @@ function tcpCheck(host, port, timeout = 600) {
 }
 
 function expandCidr(cidr, limit = 256) {
-  const [base, prefixRaw] = cidr.split("/");
+  const [base, prefixRaw] = String(cidr || "").split("/");
   const prefix = Number(prefixRaw ?? 32);
+  if (!ipv4Valida(base) || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) throw new Error("CIDR inválido");
   const parts = base.split(".").map(Number);
-  if (parts.length !== 4 || prefix < 0 || prefix > 32) throw new Error("CIDR inválido");
   const ipInt = parts.reduce((acc, oct) => (acc << 8) + oct, 0) >>> 0;
   const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
   const network = (ipInt & mask) >>> 0;
@@ -121,6 +182,7 @@ function expandCidr(cidr, limit = 256) {
 }
 
 async function traceroute(host) {
+  if (!hostValido(host)) throw new Error("Host no válido.");
   const cmd = IS_WIN ? "tracert" : "traceroute";
   const args = IS_WIN ? ["-d", "-w", "800", "-h", "20", host] : ["-n", "-w", "1", "-q", "1", "-m", "20", host];
   const { text, code } = await run(cmd, args, 45000);
@@ -143,6 +205,7 @@ async function traceroute(host) {
 }
 
 function fetchHeaders(host) {
+  if (!hostValido(host)) return Promise.resolve({});
   const attempt = (protocol, port) =>
     new Promise((resolve) => {
       const lib = protocol === "https" ? https : http;
@@ -225,6 +288,8 @@ function detectCdn(headers, cnames) {
 }
 
 async function scanCidr(cidr, ports) {
+  if (!cidrLocal(cidr)) throw new Error("El agente solo barre rangos locales, CGNAT o de enlace.");
+  ports = puertosValidos(ports, [80, 443, 53]);
   const targets = expandCidr(cidr);
   const arp = await arpTable();
   const arpMap = new Map(arp.map((h) => [h.ip, h]));
@@ -292,27 +357,41 @@ async function infoPayload() {
   };
 }
 
-function send(res, status, payload) {
+function send(req, res, status, payload) {
   const body = JSON.stringify(payload);
-  res.writeHead(status, {
+  const origin = origenPermitido(req.headers.origin);
+  const headers = {
     "Content-Type": "application/json; charset=utf-8",
-    "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Access-Control-Request-Private-Network",
-    "Access-Control-Allow-Private-Network": "true",
-  });
+  };
+  if (origin) {
+    headers["Access-Control-Allow-Origin"] = origin;
+    headers.Vary = "Origin";
+    headers["Access-Control-Allow-Private-Network"] = "true";
+  }
+  res.writeHead(status, headers);
   res.end(body);
 }
 
 async function readBody(req) {
   const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_BODY) throw new Error("Cuerpo demasiado grande");
+    chunks.push(chunk);
+  }
   if (!chunks.length) return {};
   return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
 }
 
 if (process.argv.includes("--cdn")) {
   const host = process.argv[process.argv.indexOf("--cdn") + 1];
+  if (!hostValido(host)) {
+    console.error("Host no válido.");
+    process.exit(1);
+  }
   const headers = await fetchHeaders(host);
   const cnames = await cnameChain(host);
   console.log(JSON.stringify({ host, cdn: detectCdn(headers, cnames), cnames }, null, 2));
@@ -327,47 +406,52 @@ if (process.argv.includes("--json")) {
 }
 
 const server = createServer(async (req, res) => {
+  if (origenPermitido(req.headers.origin) === false) {
+    send(req, res, 403, { ok: false, error: "Origen no permitido" });
+    return;
+  }
   if (req.method === "OPTIONS") {
-    send(res, 204, {});
+    send(req, res, 204, {});
     return;
   }
   try {
     if (req.method === "GET" && (req.url.startsWith("/salud") || req.url.startsWith("/info"))) {
-      send(res, 200, await infoPayload());
+      send(req, res, 200, await infoPayload());
       return;
     }
     if (req.method === "GET" && req.url.startsWith("/arp")) {
-      send(res, 200, { ok: true, hosts: await arpTable() });
+      send(req, res, 200, { ok: true, hosts: await arpTable() });
       return;
     }
     if (req.method === "POST" && req.url.startsWith("/ping")) {
       const body = await readBody(req);
-      send(res, 200, await pingHost(body.host, body.count || 4));
+      send(req, res, 200, await pingHost(body.host, body.count || 4));
       return;
     }
     if (req.method === "POST" && req.url.startsWith("/traceroute")) {
       const body = await readBody(req);
-      send(res, 200, await traceroute(body.host));
+      send(req, res, 200, await traceroute(body.host));
       return;
     }
     if (req.method === "POST" && req.url.startsWith("/cdn")) {
       const body = await readBody(req);
+      if (!hostValido(body.host)) throw new Error("Host no válido.");
       const headers = await fetchHeaders(body.host);
       const cnames = await cnameChain(body.host);
-      send(res, 200, { ok: true, host: body.host, cdn: detectCdn(headers, cnames), cnames });
+      send(req, res, 200, { ok: true, host: body.host, cdn: detectCdn(headers, cnames), cnames });
       return;
     }
     if (req.method === "POST" && req.url.startsWith("/escanear")) {
       const body = await readBody(req);
-      send(res, 200, await scanCidr(body.cidr || "192.168.0.0/24", body.puertos || [80, 443, 53]));
+      send(req, res, 200, await scanCidr(body.cidr || "192.168.0.0/24", body.puertos));
       return;
     }
-    send(res, 404, { ok: false, error: "Ruta no encontrada" });
+    send(req, res, 404, { ok: false, error: "Ruta no encontrada" });
   } catch (error) {
-    send(res, 400, { ok: false, error: error.message || String(error) });
+    send(req, res, 400, { ok: false, error: error.message || String(error) });
   }
 });
 
-server.listen(PORT, "0.0.0.0", () => {
+server.listen(PORT, "127.0.0.1", () => {
   console.log(`Agente local escuchando en http://127.0.0.1:${PORT}`);
 });

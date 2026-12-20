@@ -3,7 +3,9 @@ import dns from "node:dns/promises";
 import net from "node:net";
 import { promisify } from "node:util";
 import { detectCdn } from "../cdn";
+import { isIpv4, isPrivateOrReservedIpv4 } from "../ip";
 import type { PortInfo, ProbeResult } from "../types";
+import { requestPinned } from "./http-pin";
 import { resolvePublicTarget } from "./safe-target";
 
 const execFileAsync = promisify(execFile);
@@ -69,14 +71,6 @@ async function icmpPing(ip: string): Promise<{ available: boolean; reachable: bo
   }
 }
 
-function headersToRecord(headers: Headers): Record<string, string> {
-  const record: Record<string, string> = {};
-  headers.forEach((value, key) => {
-    record[key.toLowerCase()] = value;
-  });
-  return record;
-}
-
 async function cnameChain(hostname: string): Promise<string[]> {
   const chain: string[] = [];
   let current = hostname;
@@ -97,41 +91,36 @@ async function httpProbe(
   hostname: string,
   ip: string,
 ): Promise<{ ok: boolean; latencyMs?: number; statusCode?: number; detail: string; headers: Record<string, string> }> {
-  const urls = [`https://${hostname}/`, `http://${hostname}/`];
-  for (const url of urls) {
-    const start = Date.now();
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4000);
-    try {
-      const response = await fetch(url, {
-        method: "GET",
-        redirect: "manual",
-        signal: controller.signal,
-        headers: { "User-Agent": "MapaRedPacketTracer/1.0 (sonda de alcance)" },
-      });
-      clearTimeout(timer);
+  const intentos: Array<"https" | "http"> = ["https", "http"];
+  let ultimo = "HTTP/HTTPS del backend sin respuesta.";
+  for (const protocol of intentos) {
+    const result = await requestPinned({
+      protocol,
+      hostname,
+      ip,
+      method: "GET",
+      timeoutMs: 4000,
+      userAgent: "MapaRedPacketTracer/1.0 (sonda de alcance)",
+    });
+    if (result.ok) {
       return {
         ok: true,
-        latencyMs: Date.now() - start,
-        statusCode: response.status,
-        headers: headersToRecord(response.headers),
-        detail: `HTTP del backend ${url} → ${response.status} en ${Date.now() - start} ms (IP ${ip})`,
+        latencyMs: result.latencyMs,
+        statusCode: result.statusCode,
+        headers: result.headers,
+        detail: `HTTP del backend ${protocol}://${hostname}/ → ${result.statusCode} en ${result.latencyMs} ms (IP ${ip})`,
       };
-    } catch (error) {
-      clearTimeout(timer);
-      const message = error instanceof Error ? error.message : "error";
-      if (url.startsWith("https://")) {
-        continue;
-      }
-      return { ok: false, detail: `HTTP del backend sin respuesta: ${message}`, headers: {} };
     }
+    ultimo = `HTTP del backend sin respuesta: ${result.error || "error"}`;
   }
-  return { ok: false, detail: "HTTP/HTTPS del backend sin respuesta.", headers: {} };
+  return { ok: false, detail: ultimo, headers: {} };
 }
 
 export async function probePublicTarget(raw: string, ports = [443, 80, 53]): Promise<ProbeResult> {
   const resolved = await resolvePublicTarget(raw);
   const ip = resolved.publicAddresses[0];
+  const safePorts = ports.filter((port) => Number.isInteger(port) && port >= 1 && port <= 65535).slice(0, 8);
+  if (!safePorts.length) throw new Error("No hay puertos TCP válidos para sondear.");
   const dnsInfo: ProbeResult["dns"] = {};
   try {
     dnsInfo.a = await dns.resolve4(resolved.hostname).catch(() => resolved.publicAddresses);
@@ -145,7 +134,7 @@ export async function probePublicTarget(raw: string, ports = [443, 80, 53]): Pro
   }
 
   const portResults: PortInfo[] = [];
-  for (const port of ports.slice(0, 8)) {
+  for (const port of safePorts) {
     const result = await tcpConnect(ip, port, 2500);
     portResults.push({
       port,
@@ -207,6 +196,13 @@ export async function probePublicTarget(raw: string, ports = [443, 80, 53]): Pro
 }
 
 export async function lookupIpContext(ip?: string) {
+  if (ip && (!isIpv4(ip) || isPrivateOrReservedIpv4(ip))) {
+    return {
+      publicIp: undefined,
+      source: "ninguna",
+      lookupError: "La consulta de contexto solo acepta una IPv4 pública.",
+    };
+  }
   const endpoints = [
     ip ? `https://ipwho.is/${encodeURIComponent(ip)}` : "https://ipwho.is/",
     ip ? `https://ipinfo.io/${encodeURIComponent(ip)}/json` : "https://ipinfo.io/json",

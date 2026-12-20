@@ -147,6 +147,12 @@ if [[ "$ABRIR" -eq 1 ]]; then
   ) &
 fi
 
+if [[ -x "$RAIZ/actualizar.sh" || -f "$RAIZ/actualizar.sh" ]]; then
+  chmod +x "$RAIZ/actualizar.sh" || true
+  nohup "$RAIZ/actualizar.sh" --escuchar >/dev/null 2>&1 &
+  echo "Actualizador en escucha del repositorio de GitHub."
+fi
+
 echo "Iniciando Mapa de Red en http://localhost:${PUERTO} (modo ${MODO})."
 export PORT="$PUERTO"
 if [[ "$MODO" == "prod" ]]; then

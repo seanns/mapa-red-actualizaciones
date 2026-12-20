@@ -3,14 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev --turbopack",
+    "dev": "next dev --turbopack --hostname 127.0.0.1",
     "build": "next build --turbopack",
-    "start": "next start",
+    "start": "next start --hostname 127.0.0.1",
     "lint": "eslint",
-    "test": "tsx --test src/lib/parser.test.ts src/lib/cdn.test.ts src/lib/topology.test.ts"
+    "test": "tsx --test src/lib/parser.test.ts src/lib/cdn.test.ts src/lib/topology.test.ts src/lib/diagnostico.test.ts src/lib/dominios.test.ts src/lib/theme.test.ts src/lib/ficha.test.ts src/lib/layouts.test.ts src/lib/seguridad.test.ts src/lib/exportar-inventario.test.ts src/lib/historial.test.ts"
   },
   "dependencies": {
-    "next": "15.5.9",
+    "next": "^15.5.31",
     "react": "19.1.0",
     "react-dom": "19.1.0"
   },
@@ -21,7 +21,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "15.5.9",
+    "eslint-config-next": "^15.5.31",
     "tailwindcss": "^4",
     "tsx": "^4.23.16",
     "typescript": "^5"

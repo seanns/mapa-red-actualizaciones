@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Mapa de Red — estilo Packet Tracer",
+  title: "Mapa de Red — consola de topología",
   description:
     "Análisis de alcance y topología de redes Wi-Fi y móviles Claro. Sondas reales del navegador, backend público y agente local. Sin resultados inventados.",
 };
@@ -22,7 +22,7 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   maximumScale: 1,
-  themeColor: "#07141f",
+  themeColor: "#000000",
 };
 
 export default function RootLayout({
@@ -31,7 +31,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="es">
+    <html lang="es" data-theme="negro">
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased`}>{children}</body>
     </html>
   );

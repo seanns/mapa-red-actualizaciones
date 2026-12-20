@@ -19,6 +19,31 @@ export function intToIpv4(value: number): string {
   ].join(".");
 }
 
+export function cidrDesdeIpMascara(ip: string, mask?: string): string | null {
+  if (!isIpv4(ip) || !mask || !isIpv4(mask)) return null;
+  const ipInt = ipv4ToInt(ip);
+  const maskInt = ipv4ToInt(mask);
+  if (ipInt === null || maskInt === null) return null;
+  let prefix = 0;
+  let seenZero = false;
+  for (let bit = 31; bit >= 0; bit -= 1) {
+    const on = ((maskInt >>> bit) & 1) === 1;
+    if (on && seenZero) return null;
+    if (on) prefix += 1;
+    else seenZero = true;
+  }
+  const network = (ipInt & maskInt) >>> 0;
+  return `${intToIpv4(network)}/${prefix}`;
+}
+
+export function ipv4EnCidr(ip: string, cidr: string): boolean {
+  const parsed = parseCidr(cidr);
+  const ipInt = ipv4ToInt(ip);
+  if (!parsed || ipInt === null) return false;
+  const mask = parsed.prefix === 0 ? 0 : (0xffffffff << (32 - parsed.prefix)) >>> 0;
+  return ((ipInt & mask) >>> 0) === parsed.network;
+}
+
 export function parseCidr(input: string): { base: string; prefix: number; network: number; size: number } | null {
   const trimmed = input.trim();
   const match = trimmed.match(/^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/);
@@ -111,16 +136,30 @@ export function classifyAddress(ip: string): "rfc1918" | "cgnat" | "loopback" | 
   return "publica";
 }
 
+export function ipv4DesdeLookup(address: string): string | null {
+  const value = address.trim().toLowerCase();
+  if (isIpv4(value)) return value;
+  const mapped = value.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  return mapped && isIpv4(mapped[1]) ? mapped[1] : null;
+}
+
 export function isLikelyHostname(value: string): boolean {
   const host = value.trim().toLowerCase();
   if (!host || host.length > 253) return false;
   if (isIpv4(host)) return true;
   if (host === "localhost") return false;
+  if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return false;
   return /^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))*$/i.test(host);
 }
 
 export function normalizeTarget(raw: string): string {
-  return raw.trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "").replace(/:\d+$/, "");
+  let value = raw.trim().replace(/^https?:\/\//i, "");
+  value = value.split("/")[0] ?? "";
+  value = value.split("?")[0] ?? "";
+  value = value.split("#")[0] ?? "";
+  const at = value.lastIndexOf("@");
+  if (at >= 0) value = value.slice(at + 1);
+  return value.replace(/:\d+$/, "").replace(/\.$/, "");
 }
 
 export const CLARO_ROUTER_PRESETS = [

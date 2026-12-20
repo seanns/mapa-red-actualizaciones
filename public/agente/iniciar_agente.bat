@@ -3,15 +3,25 @@ setlocal EnableExtensions
 chcp 65001 >nul
 cd /d "%~dp0"
 
-where python >nul 2>&1
-if errorlevel 1 goto buscar_py
-set "PY=python"
+where py >nul 2>&1
+if errorlevel 1 goto buscar_python3
+py -3 -c "import sys; raise SystemExit(0 if sys.version_info[0] >= 3 else 1)" >nul 2>&1
+if errorlevel 1 goto buscar_python3
+set "PY=py -3"
 goto herramientas
 
-:buscar_py
-where py >nul 2>&1
+:buscar_python3
+where python3 >nul 2>&1
+if errorlevel 1 goto buscar_python
+set "PY=python3"
+goto herramientas
+
+:buscar_python
+where python >nul 2>&1
 if errorlevel 1 goto instalar_python
-set "PY=py -3"
+python -c "import sys; raise SystemExit(0 if sys.version_info[0] >= 3 else 1)" >nul 2>&1
+if errorlevel 1 goto instalar_python
+set "PY=python"
 goto herramientas
 
 :instalar_python

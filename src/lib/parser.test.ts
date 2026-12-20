@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { expandCidr, isPrivateOrReservedIpv4, parseCidr } from "./ip";
+import { cidrDesdeIpMascara, expandCidr, ipv4EnCidr, isPrivateOrReservedIpv4, parseCidr } from "./ip";
 import { parseNetworkOutput } from "./parser";
 
 describe("CIDR y direcciones", () => {
@@ -12,6 +12,16 @@ describe("CIDR y direcciones", () => {
     assert.equal(isPrivateOrReservedIpv4("192.168.0.1"), true);
     assert.equal(isPrivateOrReservedIpv4("100.64.1.2"), true);
     assert.equal(isPrivateOrReservedIpv4("8.8.8.8"), false);
+  });
+
+  it("arma el CIDR local desde IP y máscara", () => {
+    assert.equal(cidrDesdeIpMascara("10.0.0.89", "255.255.255.0"), "10.0.0.0/24");
+    assert.equal(cidrDesdeIpMascara("192.168.1.20", "255.255.255.0"), "192.168.1.0/24");
+  });
+
+  it("detecta si una IP pertenece al CIDR", () => {
+    assert.equal(ipv4EnCidr("10.0.0.89", "10.0.0.0/24"), true);
+    assert.equal(ipv4EnCidr("10.0.0.89", "192.168.0.0/24"), false);
   });
 
   it("parsea CIDR", () => {

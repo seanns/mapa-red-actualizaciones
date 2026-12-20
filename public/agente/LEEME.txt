@@ -13,6 +13,8 @@ El lanzador busca python3 y, si falta, intenta instalarlo
 (pkg, apt, dnf, pacman, brew o winget). Si no puede elevar permisos,
 imprime la orden exacta. ping, traceroute e ip se instalan si el gestor
 lo permite. El agente en sí no necesita pip ni npm.
+Escucha solo en 127.0.0.1 y acepta peticiones de páginas abiertas en localhost.
+El barrido HTTP queda limitado a rangos locales, CGNAT o de enlace.
 
 Manual
   python agente_local.py

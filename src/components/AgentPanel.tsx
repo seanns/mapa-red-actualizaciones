@@ -26,6 +26,12 @@ export function AgentPanel({ url, connected, info, busy, cidr, onUrl, onConnect,
           En HTTPS público el navegador no puede hablar con localhost: descargue el script y pegue el JSON.
         </p>
         {hint && <p className="muted">{hint}</p>}
+        {!connected && (
+          <p className="muted">
+            Antes de pulsar Conectar, arranque el agente en este PC. En Windows: `py -3 public\agente\agente_local.py`
+            o `public\agente\iniciar_agente.bat`. Debe quedar escuchando en http://127.0.0.1:8765.
+          </p>
+        )}
       </div>
       <div className="panel-section">
         <h3>Conectar</h3>

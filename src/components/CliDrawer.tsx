@@ -35,8 +35,8 @@ export function CliDrawer({ open, lines, onToggle, onCommand }: Props) {
 
   return (
     <section className="cli">
-      <div className="btn-row" style={{ padding: "6px 8px", justifyContent: "space-between" }}>
-        <b style={{ fontSize: 12 }}>Consola CLI / Log en vivo</b>
+      <div className="cli-head">
+        <b>Consola</b>
         <button className="btn" type="button" onClick={onToggle}>
           {open ? "Ocultar" : "Mostrar"}
         </button>
@@ -60,7 +60,7 @@ export function CliDrawer({ open, lines, onToggle, onCommand }: Props) {
               setValue("");
             }}
           >
-            <span className="muted">mapa&gt;</span>
+            <span className="cli-prompt">mapa&gt;</span>
             <input
               type="text"
               value={value}

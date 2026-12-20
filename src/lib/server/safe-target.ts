@@ -1,6 +1,6 @@
 import dns from "node:dns/promises";
 import net from "node:net";
-import { isIpv4, isLikelyHostname, isPrivateOrReservedIpv4, normalizeTarget } from "../ip";
+import { ipv4DesdeLookup, isIpv4, isLikelyHostname, isPrivateOrReservedIpv4, normalizeTarget } from "../ip";
 
 export interface ResolvedTarget {
   input: string;
@@ -33,6 +33,9 @@ export async function resolvePublicTarget(raw: string): Promise<ResolvedTarget> 
   if (BLOCKED_HOSTS.has(hostname) || hostname.endsWith(".localhost") || hostname.endsWith(".local")) {
     throw new Error("Ese nombre está bloqueado para sondas del backend.");
   }
+  if (/^\d+$/.test(hostname) || /^0x[0-9a-f]+$/i.test(hostname)) {
+    throw new Error("Host o IP no válidos.");
+  }
   if (!isLikelyHostname(hostname) && !isIpv4(hostname)) {
     throw new Error("Host o IP no válidos.");
   }
@@ -44,10 +47,10 @@ export async function resolvePublicTarget(raw: string): Promise<ResolvedTarget> 
     throw new Error("Las sondas del backend de esta versión aceptan IPv4 o nombres DNS.");
   } else {
     const records = await dns.lookup(hostname, { all: true, verbatim: true });
-    addresses = records.map((r) => r.address);
+    addresses = records.map((r) => ipv4DesdeLookup(r.address)).filter((ip): ip is string => Boolean(ip));
   }
 
-  if (!addresses.length) throw new Error("No se resolvió ninguna dirección.");
+  if (!addresses.length) throw new Error("No se resolvió ninguna dirección IPv4.");
 
   const publicAddresses = addresses.filter((ip) => isIpv4(ip) && !isPrivateOrReservedIpv4(ip));
   if (!publicAddresses.length) {
@@ -60,9 +63,17 @@ export async function resolvePublicTarget(raw: string): Promise<ResolvedTarget> 
 }
 
 const hits = new Map<string, number[]>();
+const MAX_RATE_KEYS = 200;
 
 export function rateLimit(key: string, limit = 40, windowMs = 60_000): boolean {
   const now = Date.now();
+  if (hits.size > MAX_RATE_KEYS) {
+    for (const [stored, stamps] of hits) {
+      const live = stamps.filter((ts) => now - ts < windowMs);
+      if (!live.length) hits.delete(stored);
+      else hits.set(stored, live);
+    }
+  }
   const list = (hits.get(key) ?? []).filter((ts) => now - ts < windowMs);
   if (list.length >= limit) {
     hits.set(key, list);

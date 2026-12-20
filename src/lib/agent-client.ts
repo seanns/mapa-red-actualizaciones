@@ -1,8 +1,12 @@
+import { urlAgenteLocal } from "./local-host";
 import type { AgentHost, AgentInfo } from "./types";
 
 export const DEFAULT_AGENT_URL = "http://localhost:8765";
 
 async function agentFetch<T>(base: string, path: string, init?: RequestInit, timeoutMs = 8000): Promise<T> {
+  if (!urlAgenteLocal(base)) {
+    throw new Error("El agente solo puede estar en localhost, 127.0.0.1 o ::1.");
+  }
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {

@@ -54,6 +54,12 @@ if ($SoloPreparar) {
   exit 0
 }
 
+$actualizador = Join-Path $PSScriptRoot "actualizar.ps1"
+if (Test-Path $actualizador) {
+  Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$actualizador`" -Escuchar" -WorkingDirectory $PSScriptRoot -WindowStyle Hidden
+  Write-Paso "Actualizador en escucha del repositorio de GitHub."
+}
+
 if ($Abrir) {
   Start-Process "http://localhost:$Port"
 }
@@ -62,7 +68,7 @@ Write-Paso "Iniciando Mapa de Red en http://localhost:$Port"
 $env:PORT = "$Port"
 if ($Prod) {
   npm run build
-  npm run start -- --port $Port
+  npm run start -- --port $Port --hostname 127.0.0.1
 } else {
-  npm run dev -- --port $Port
+  npm run dev -- --port $Port --hostname 127.0.0.1
 }

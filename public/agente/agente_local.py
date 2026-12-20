@@ -31,6 +31,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 VERSION = 1
 IS_WIN = platform.system().lower().startswith("win")
 LOCK = threading.Lock()
+MAX_BODY = 8192
+HOST_RE = re.compile(
+    r"^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))*$",
+    re.I,
+)
+ORIGEN_LOCAL = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$", re.I)
+REDES_LOCALES = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("100.64.0.0/10"),
+    ipaddress.ip_network("169.254.0.0/16"),
+    ipaddress.ip_network("127.0.0.0/8"),
+)
 
 
 def run(cmd, timeout=8):
@@ -118,7 +132,52 @@ def parse_ping_ms(text):
     return None
 
 
+def host_valido(host):
+    if not isinstance(host, str):
+        return False
+    value = host.strip()
+    if not value or value.startswith("-") or len(value) > 253 or value.isdigit():
+        return False
+    try:
+        parsed = ipaddress.ip_address(value)
+        return parsed.version == 4
+    except ValueError:
+        return bool(HOST_RE.match(value))
+
+
+def cidr_local(cidr):
+    try:
+        net = ipaddress.ip_network(cidr, strict=False)
+    except ValueError:
+        return False
+    if net.version != 4:
+        return False
+    return any(net.subnet_of(base) for base in REDES_LOCALES)
+
+
+def puertos_validos(ports, fallback):
+    if ports is None:
+        return list(fallback)
+    if not isinstance(ports, list):
+        raise ValueError("La lista de puertos no es válida.")
+    out = []
+    for item in ports:
+        port = int(item)
+        if port < 1 or port > 65535:
+            raise ValueError("Hay un puerto fuera del rango 1-65535.")
+        if port not in out:
+            out.append(port)
+        if len(out) >= 8:
+            break
+    if not out:
+        raise ValueError("Indique al menos un puerto TCP válido.")
+    return out
+
+
 def ping_host(host, count=1):
+    if not host_valido(host):
+        raise ValueError("Host no válido.")
+    count = max(1, min(4, int(count or 1)))
     ping_bin = which(["ping"]) or "ping"
     if IS_WIN:
         cmd = [ping_bin, "-n", str(count), "-w", "1000", host]
@@ -190,6 +249,8 @@ def tcp_check(host, port, timeout=0.6):
 
 
 def traceroute(host):
+    if not host_valido(host):
+        raise ValueError("Host no válido.")
     hops = []
     if IS_WIN:
         cmd = ["tracert", "-d", "-w", "800", "-h", "20", host]
@@ -344,6 +405,9 @@ def expand_cidr(cidr, limit=256):
 
 
 def scan_cidr(cidr, ports):
+    if not cidr_local(cidr):
+        raise ValueError("El agente solo barre rangos locales, CGNAT o de enlace.")
+    ports = puertos_validos(ports, [80, 443, 53])
     hosts_out = []
     targets = expand_cidr(cidr)
     arp_entries, _ = arp_table()
@@ -441,11 +505,22 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         sys.stderr.write("[agente] " + (fmt % args) + "\n")
 
+    def _origen(self):
+        origin = self.headers.get("Origin")
+        if not origin:
+            return None
+        if ORIGEN_LOCAL.match(origin.strip()):
+            return origin.strip()
+        return False
+
     def _cors(self):
-        self.send_header("Access-Control-Allow-Origin", "*")
+        origin = self._origen()
+        if origin:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Private-Network", "true")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Access-Control-Request-Private-Network")
-        self.send_header("Access-Control-Allow-Private-Network", "true")
 
     def _json(self, payload, status=200):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -456,12 +531,22 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _rechazar_origen(self):
+        if self._origen() is False:
+            self._json({"ok": False, "error": "Origen no permitido"}, 403)
+            return True
+        return False
+
     def do_OPTIONS(self):
+        if self._rechazar_origen():
+            return
         self.send_response(204)
         self._cors()
         self.end_headers()
 
     def do_GET(self):
+        if self._rechazar_origen():
+            return
         if self.path.startswith("/salud") or self.path.startswith("/info"):
             self._json(info_payload())
             return
@@ -472,7 +557,12 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"ok": False, "error": "Ruta no encontrada"}, 404)
 
     def do_POST(self):
+        if self._rechazar_origen():
+            return
         length = int(self.headers.get("Content-Length") or 0)
+        if length < 0 or length > MAX_BODY:
+            self._json({"ok": False, "error": "Cuerpo demasiado grande"}, 413)
+            return
         raw = self.rfile.read(length) if length else b"{}"
         try:
             data = json.loads(raw.decode("utf-8") or "{}")
@@ -489,18 +579,24 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(traceroute(data.get("host")))
                 return
             if self.path.startswith("/tcp"):
-                ok, lat = tcp_check(data.get("host"), int(data.get("port") or 80))
+                host = data.get("host")
+                port = int(data.get("port") or 80)
+                if not host_valido(host) or port < 1 or port > 65535:
+                    raise ValueError("Host o puerto no válido.")
+                ok, lat = tcp_check(host, port)
                 self._json({"ok": True, "abierto": ok, "latencyMs": lat})
                 return
             if self.path.startswith("/cdn"):
                 host = data.get("host")
+                if not host_valido(host):
+                    raise ValueError("Host no válido.")
                 headers = fetch_http_headers(host)
                 cnames = cname_chain(host)
                 self._json({"ok": True, "host": host, "cdn": detect_cdn(headers, cnames), "cnames": cnames})
                 return
             if self.path.startswith("/escanear"):
                 cidr = data.get("cidr") or "192.168.0.0/24"
-                ports = data.get("puertos") or [80, 443, 53]
+                ports = data.get("puertos")
                 with LOCK:
                     self._json(scan_cidr(cidr, ports))
                 return
@@ -529,14 +625,16 @@ def main():
         print(json.dumps(traceroute(args.traceroute), ensure_ascii=False, indent=2))
         return
     if args.cdn:
+        if not host_valido(args.cdn):
+            raise SystemExit("Host no válido.")
         headers = fetch_http_headers(args.cdn)
         cnames = cname_chain(args.cdn)
         print(json.dumps({"host": args.cdn, "cdn": detect_cdn(headers, cnames), "cnames": cnames}, ensure_ascii=False, indent=2))
         return
 
-    server = ThreadingHTTPServer(("0.0.0.0", args.puerto), Handler)
-    print("Agente local escuchando en http://127.0.0.1:%s" % args.puerto)
-    print("En Termux use el mismo comando. No cierre esta ventana mientras escanea.")
+    server = ThreadingHTTPServer(("127.0.0.1", args.puerto), Handler)
+    print("Agente local escuchando en http://127.0.0.1:%s" % args.puerto, flush=True)
+    print("En Termux use el mismo comando. No cierre esta ventana mientras escanea.", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

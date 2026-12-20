@@ -15,7 +15,56 @@ export function applyLayout(
   const next = cloneNodes(nodes);
   if (mode === "estrella") return starLayout(next, width, height);
   if (mode === "traceroute") return tracerouteLayout(next, links, width, height);
+  if (mode === "legible") return readableLayout(next);
   return hierarchicalLayout(next, width, height);
+}
+
+const CAMINO = ["local", "acceso", "ont", "antena", "cgnat", "nube"];
+
+function esCamino(node: DeviceNode): boolean {
+  return CAMINO.includes(node.id) || node.kind === "ont" || node.kind === "router" || node.kind === "cgnat" || node.kind === "nube" || node.id === "local";
+}
+
+function readableLayout(nodes: DeviceNode[]): DeviceNode[] {
+  const camino = nodes
+    .filter((node) => esCamino(node) && !node.id.startsWith("svc-"))
+    .sort((a, b) => (a.hop ?? guessHop(a)) - (b.hop ?? guessHop(b)) || a.label.localeCompare(b.label));
+  const hubs = nodes
+    .filter((node) => node.id.startsWith("svc-"))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  const resto = nodes
+    .filter((node) => !camino.includes(node) && !hubs.includes(node))
+    .sort((a, b) => {
+      const cdnA = a.cdn?.provider || "";
+      const cdnB = b.cdn?.provider || "";
+      if (cdnA !== cdnB) return cdnA.localeCompare(cdnB);
+      return (a.hostname || a.label).localeCompare(b.hostname || b.label);
+    });
+
+  camino.forEach((node, index) => {
+    node.x = 110;
+    node.y = 90 + index * 128;
+  });
+
+  const cellW = 176;
+  const cellH = 102;
+  const cols = resto.length > 12 ? 5 : Math.max(3, Math.min(4, Math.ceil(Math.sqrt(Math.max(resto.length, 1)))));
+  resto.forEach((node, index) => {
+    const col = index % cols;
+    const row = Math.floor(index / cols);
+    node.x = 300 + col * cellW;
+    node.y = 78 + row * cellH;
+  });
+
+  const filas = Math.ceil(resto.length / cols) || 1;
+  hubs.forEach((node, index) => {
+    const col = index % cols;
+    const row = Math.floor(index / cols);
+    node.x = 300 + col * cellW;
+    node.y = 78 + filas * cellH + 36 + row * cellH;
+  });
+
+  return nodes;
 }
 
 function hierarchicalLayout(nodes: DeviceNode[], width: number, height: number): DeviceNode[] {
@@ -30,10 +79,14 @@ function hierarchicalLayout(nodes: DeviceNode[], width: number, height: number):
   const colW = Math.max(180, (width - 160) / Math.max(hops.length, 1));
   hops.forEach((hop, index) => {
     const list = layers.get(hop) ?? [];
-    const rowH = Math.max(110, (height - 80) / Math.max(list.length, 1));
+    const maxPerCol = 6;
+    const wrap = list.length > maxPerCol;
+    const rowH = wrap ? 108 : Math.max(110, (height - 80) / Math.max(list.length, 1));
     list.forEach((node, row) => {
-      node.x = 90 + index * colW;
-      node.y = 70 + row * rowH + (list.length === 1 ? height / 2 - 120 : 0);
+      const col = wrap ? Math.floor(row / maxPerCol) : 0;
+      const localRow = wrap ? row % maxPerCol : row;
+      node.x = 90 + index * colW + col * 168;
+      node.y = 70 + localRow * rowH + (!wrap && list.length === 1 ? height / 2 - 120 : 0);
     });
   });
   return nodes;
@@ -100,17 +153,30 @@ export function fitView(
   nodes: DeviceNode[],
   viewW: number,
   viewH: number,
+  options?: { minScale?: number; align?: "center" | "start" },
 ): { x: number; y: number; scale: number } {
   if (!nodes.length) return { x: 0, y: 0, scale: 1 };
   const xs = nodes.map((n) => n.x);
   const ys = nodes.map((n) => n.y);
   const minX = Math.min(...xs) - 80;
   const maxX = Math.max(...xs) + 80;
-  const minY = Math.min(...ys) - 80;
-  const maxY = Math.max(...ys) + 80;
+  const minY = Math.min(...ys) - 70;
+  const maxY = Math.max(...ys) + 70;
   const bw = Math.max(maxX - minX, 1);
   const bh = Math.max(maxY - minY, 1);
-  const scale = Math.min(1.4, Math.max(0.35, Math.min(viewW / bw, viewH / bh)));
+  const minScale = options?.minScale ?? 0.16;
+  const topPad = options?.align === "start" ? 52 : 0;
+  const fitted = Math.min((viewW - (options?.align === "start" ? 20 : 0)) / bw, (viewH - topPad - (options?.align === "start" ? 10 : 0)) / bh);
+  const scale = Math.min(1.4, Math.max(minScale, fitted));
+  if (options?.align === "start") {
+    let x = 12 - minX * scale;
+    let y = topPad - minY * scale;
+    const right = x + maxX * scale;
+    const bottom = y + maxY * scale;
+    if (right > viewW - 8) x -= right - (viewW - 8);
+    if (bottom > viewH - 8 && scale <= fitted + 0.001) y -= bottom - (viewH - 8);
+    return { x, y, scale };
+  }
   const x = (viewW - bw * scale) / 2 - minX * scale;
   const y = (viewH - bh * scale) / 2 - minY * scale;
   return { x, y, scale };

@@ -66,14 +66,19 @@ if "%SOLO%"=="1" (
   exit /b 0
 )
 
+if exist "%~dp0actualizar.ps1" (
+  start "" /min powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0actualizar.ps1" -Escuchar
+  echo Actualizador en escucha del repositorio de GitHub.
+)
+
 if "%ABRIR%"=="1" start "" "http://localhost:%PUERTO%"
 
 echo Iniciando Mapa de Red en http://localhost:%PUERTO% ^(modo %MODO%^).
 if /I "%MODO%"=="prod" (
   call npm run build
   if errorlevel 1 exit /b 1
-  call npm run start -- --port %PUERTO%
+  call npm run start -- --port %PUERTO% --hostname 127.0.0.1
 ) else (
-  call npm run dev -- --port %PUERTO%
+  call npm run dev -- --port %PUERTO% --hostname 127.0.0.1
 )
 exit /b %ERRORLEVEL%
